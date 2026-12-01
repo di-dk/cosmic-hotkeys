@@ -1,5 +1,7 @@
 # screen-mode
 
+![screen-mode banner](assets/banner.png)
+
 A Win+P style display mode switcher for **Linux**: duplicate, extend, or use a single screen, plus orientation and workspaces. Built for the COSMIC desktop (Pop!_OS) on Wayland, using `cosmic-randr`.
 
 - **Win+P** opens one window with screen modes (Only <primary monitor>, Duplicate, Extend, Only <other monitors>), per-monitor orientation buttons, and per-monitor workspace buttons.
