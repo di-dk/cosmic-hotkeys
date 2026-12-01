@@ -25,3 +25,5 @@ D
 echo "Installed. Now bind shortcuts: COSMIC Settings > Keyboard > Keyboard Shortcuts > Custom > Add"
 echo "  Name: Screen Mode   Command: $HOME/.local/bin/screen-mode   Shortcut: Super+P"
 echo "  Name: Screen Orientation   Command: $HOME/.local/bin/screen-mode orient   Shortcut: Super+O"
+echo "  Name: Steam Big Picture   Command: $HOME/.local/bin/screen-mode bigpicture   Shortcut: Super+G"
+echo "  Name: Show Desktop   Command: $HOME/.local/bin/screen-mode showdesktop   Shortcut: Super+D"

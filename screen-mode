@@ -6,12 +6,14 @@
                               pressing either shortcut again while it is open cycles inside it
   screen-mode pc|duplicate|extend|second   switch mode directly
   screen-mode rotate OUTPUT normal|rotate90|rotate180|rotate270
+  screen-mode bigpicture      toggle Steam Big Picture on/off (bind to Super+G)
+  screen-mode showdesktop     minimize all windows; again restores them (bind to Super+D)
   screen-mode status          show current mode
   screen-mode --dry-run ...   print the cosmic-randr commands, change nothing
 
 Uses cosmic-randr. "pc" = your primary output, "second" = all others (see ~/.config/screen-mode/config.json).
 """
-import fcntl, json, os, re, subprocess, sys
+import fcntl, json, os, re, shutil, subprocess, sys
 
 # Software (cairo) rendering is plenty for a small popup and avoids GPU-driver quirks.
 os.environ.setdefault("GSK_RENDERER", "cairo")
@@ -175,6 +177,39 @@ def status():
 
 
 
+BP_STATE = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "screen-mode-bigpicture")
+
+
+def steam_running():
+    return subprocess.run(["pgrep", "-x", "steam"], capture_output=True).returncode == 0
+
+
+def bigpicture_on():
+    """True if Steam's Big Picture window is open (read from the compositor's window list)."""
+    try:
+        import wl_workspaces
+        return any(a == "steam" and "big picture" in t.lower() for a, t in wl_workspaces.toplevels())
+    except Exception:  # no window list available: fall back to what we did ourselves
+        return os.path.exists(BP_STATE) and steam_running()
+
+
+def bigpicture_toggle():
+    """Win+G: start Steam in Big Picture mode, press again to leave it."""
+    if not shutil.which("steam"): raise RuntimeError("Steam is not installed")
+
+    def run(*cmd):
+        if DRY: print(" ".join(cmd)); return
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+    if bigpicture_on():
+        run("steam", "steam://close/bigpicture")
+        if not DRY and os.path.exists(BP_STATE): os.remove(BP_STATE)
+        return "Big Picture closed"
+    if steam_running(): run("steam", "steam://open/bigpicture")
+    else: run("steam", "-tenfoot")  # Steam not running yet: start it straight into Big Picture
+    if not DRY: open(BP_STATE, "w").close()
+    return "Starting Steam Big Picture"
+
 ORIENTS = [
     ("normal", "Landscape", "Default orientation"),
     ("rotate90", "Portrait", "Rotated 90° clockwise"),
@@ -324,11 +359,21 @@ def ui(start="mode"):
                     for c, w_ in enumerate(g["workspaces"]):
                         line.append(self.cell(hb, "▣", f'Workspace\n{w_["name"]}', w_["active"], True, r, c))
                     mb.append(hb); self.box.append(mb); self.cells.append(line)
+            if shutil.which("steam"):
+                sec = Gtk.Label(label="STEAM", xalign=0); sec.add_css_class("sec"); self.box.append(sec)
+                self.steam_row = len(self.cells)
+                mb = Gtk.Box(spacing=6, homogeneous=True); mb.add_css_class("monrow")
+                line = [self.cell(mb, "🎮", "Big Picture\n(Win+G)", bigpicture_on(), True, self.steam_row, 0)]
+                self.box.append(mb); self.cells.append(line)
+            else:
+                self.steam_row = -1
             sc = Gtk.Label(xalign=0, use_markup=True, label=(
                 "<b>Shortcuts</b>\n"
                 "Win+P   open this / cycle screen mode (release Win to apply)\n"
                 "Win+O   open this on orientation / next monitor\n"
                 "Win+I   open COSMIC Settings\n"
+                "Win+G   Steam Big Picture on / off\n"
+                "Win+D   minimize all windows / restore them\n"
                 "Click or Enter apply   ←↑↓→ / Tab move   1-4 pick mode   Esc close"))
             sc.add_css_class("hint"); self.box.append(sc)
             self.status = Gtk.Label(label=self.msg, xalign=0); self.status.add_css_class("hint")
@@ -395,6 +440,7 @@ def ui(start="mode"):
             try:
                 nm = len(self.outs)
                 if r == 0: self.msg = switch(MODES[c][0])
+                elif r == self.steam_row: self.msg = bigpicture_toggle()
                 elif r <= nm: self.msg = rotate(self.outs[r - 1]["name"], ORIENTS[c][0])
                 else:
                     import wl_workspaces
@@ -443,6 +489,11 @@ def main():
         if not args: single_instance("mode"); ui("mode")
         elif args[0] == "status": status()
         elif args[0] == "orient": single_instance("orient"); ui("orient")
+        elif args[0] == "bigpicture": print(bigpicture_toggle())
+        elif args[0] == "showdesktop":
+            if DRY: print("dry-run: would toggle minimize-all"); return
+            import wl_workspaces
+            print(wl_workspaces.show_desktop(os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "screen-mode-showdesktop.json")))
         elif args[0] == "rotate" and len(args) == 3: print(rotate(args[1], args[2]))
         elif args[0] in [m[0] for m in MODES]: print(switch(args[0]))
         else: print(__doc__); sys.exit(2)

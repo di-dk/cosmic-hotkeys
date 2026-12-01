@@ -142,3 +142,114 @@ def activate(output, name):
 if __name__ == "__main__":
     for g in list_workspaces():
         print(g["output"], [(w["name"], "*" if w["active"] else "") for w in g["workspaces"]])
+
+
+def toplevels():
+    """[(app_id, title)] of all open windows, via ext-foreign-toplevel-list-v1."""
+    wl = _Wl()
+    reg = wl.new_id("registry")
+    wl.send(1, 1, struct.pack("=I", reg))
+    cb = _roundtrip(wl)
+    g = None
+    for obj, op, p in wl.events():
+        if obj == reg and op == 0:
+            name = struct.unpack_from("=I", p)[0]
+            iface, off = wl.rd_str(p, 4)
+            if iface == "ext_foreign_toplevel_list_v1": g = (name, iface)
+        elif obj == cb: break
+    if not g: raise RuntimeError("compositor has no toplevel list")
+    lst = wl.new_id("list")
+    wl.send(reg, 0, struct.pack("=I", g[0]) + wl.s_(g[1]) + struct.pack("=II", 1, lst))
+    cb = _roundtrip(wl)
+    tl = {}
+    for obj, op, p in wl.events():
+        if obj == cb: break
+        if obj == lst and op == 0:
+            i = struct.unpack_from("=I", p)[0]; wl.kind[i] = "tl"; tl[i] = {"app_id": "", "title": ""}
+        elif wl.kind.get(obj) == "tl" and obj in tl:
+            if op == 2: tl[obj]["title"] = wl.rd_str(p, 0)[0]
+            elif op == 3: tl[obj]["app_id"] = wl.rd_str(p, 0)[0]
+            elif op == 0: tl.pop(obj, None)  # closed
+    wl.s.close()
+    return [(t["app_id"], t["title"]) for t in tl.values()]
+
+
+def show_desktop(state_path):
+    """Win+D: minimize every window; press again to restore the ones we minimized.
+
+    Uses ext-foreign-toplevel-list-v1 (window identities) + zcosmic_toplevel_info_v1 /
+    zcosmic_toplevel_manager_v1 (state + minimize). Returns a status message.
+    """
+    import json
+    wl = _Wl()
+    reg = wl.new_id("registry")
+    wl.send(1, 1, struct.pack("=I", reg))
+    cb = _roundtrip(wl)
+    globs = {}
+    for obj, op, p in wl.events():
+        if obj == reg and op == 0:
+            name = struct.unpack_from("=I", p)[0]
+            iface, off = wl.rd_str(p, 4)
+            globs[iface] = (name, struct.unpack_from("=I", p, off)[0])
+        elif obj == cb: break
+    for need in ("ext_foreign_toplevel_list_v1", "zcosmic_toplevel_info_v1", "zcosmic_toplevel_manager_v1"):
+        if need not in globs: raise RuntimeError(f"compositor lacks {need}")
+
+    def bind(iface, ver):
+        i = wl.new_id(iface)
+        g = globs[iface]
+        wl.send(reg, 0, struct.pack("=I", g[0]) + wl.s_(iface) + struct.pack("=II", min(ver, g[1]), i))
+        return i
+
+    lst = bind("ext_foreign_toplevel_list_v1", 1)
+    info = bind("zcosmic_toplevel_info_v1", 3)
+    mgr = bind("zcosmic_toplevel_manager_v1", 4)
+
+    # 1) enumerate windows (foreign handles carry a stable identifier)
+    cb = _roundtrip(wl)
+    foreign = {}
+    for obj, op, p in wl.events():
+        if obj == cb: break
+        if obj == lst and op == 0:
+            i = struct.unpack_from("=I", p)[0]; wl.kind[i] = "foreign"; foreign[i] = {"ident": "", "app": ""}
+        elif wl.kind.get(obj) == "foreign" and obj in foreign:
+            if op == 4: foreign[obj]["ident"] = wl.rd_str(p, 0)[0]
+            elif op == 3: foreign[obj]["app"] = wl.rd_str(p, 0)[0]
+            elif op == 0: foreign.pop(obj, None)
+
+    # 2) get a cosmic handle for each, to read minimized state
+    cosmic = {}  # cosmic id -> (foreign id, minimized)
+    for fid in foreign:
+        cid = wl.new_id("cosmic")
+        wl.send(info, 1, struct.pack("=II", cid, fid))  # get_cosmic_toplevel
+        cosmic[cid] = [fid, False]
+    for obj, op, p in wl.events():
+        if obj == info and op == 2: break  # info.done: every handle's state has arrived
+        if obj in cosmic and op == 8:  # state: array of u32
+            n = struct.unpack_from("=I", p)[0]
+            cosmic[obj][1] = 1 in struct.unpack_from(f"={n // 4}I", p, 4)
+
+    ident = {cid: foreign[f]["ident"] for cid, (f, _m) in cosmic.items()}
+    try:
+        with open(state_path) as f: ours = set(json.load(f))
+    except Exception:
+        ours = set()
+
+    # 3a) press again: restore windows we minimized that are still minimized
+    todo = [cid for cid, (_f, mini) in cosmic.items() if mini and ident[cid] in ours]
+    if todo:
+        for cid in todo: wl.send(mgr, 6, struct.pack("=I", cid))  # unset_minimized
+        msg = f"Restored {len(todo)} window(s)"
+        try: os.remove(state_path)
+        except OSError: pass
+    else:  # 3b) minimize everything that is visible
+        vis = [cid for cid, (_f, mini) in cosmic.items() if not mini]
+        for cid in vis: wl.send(mgr, 5, struct.pack("=I", cid))  # set_minimized
+        with open(state_path, "w") as f: json.dump([ident[c] for c in vis], f)
+        msg = f"Minimized {len(vis)} window(s)"
+    cb = _roundtrip(wl)
+    for obj, op, _p in wl.events():
+        if obj == cb: break
+    wl.s.close()
+    return msg
+

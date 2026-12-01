@@ -6,6 +6,8 @@ A Win+P style display mode switcher for **Linux**: duplicate, extend, or use a s
 
 - **Win+P** opens one window with screen modes (Only <primary monitor>, Duplicate, Extend, Only <other monitors>), per-monitor orientation buttons, and per-monitor workspace buttons.
 - **Win+O** opens the same window starting on orientations.
+- **Win+G** toggles Steam Big Picture (starts Steam in Big Picture mode, press again to leave it). Also available as a button in the window.
+- **Win+D** minimizes every window; press again to restore the ones it minimized (like Windows' Show desktop).
 - **Win+I** opens COSMIC Settings (set in the COSMIC shortcut config, not by this tool).
 - Pressing either shortcut again while it is open cycles inside the window; only one window ever exists.
 
@@ -17,11 +19,15 @@ Then bind the shortcuts in COSMIC Settings > Keyboard > Shortcuts > Custom:
 
 - Super+P -> `~/.local/bin/screen-mode`
 - Super+O -> `~/.local/bin/screen-mode orient`
+- Super+G -> `~/.local/bin/screen-mode bigpicture`
+- Super+D -> `~/.local/bin/screen-mode showdesktop`
 
 ## CLI
 
     screen-mode pc|duplicate|extend|second
     screen-mode rotate OUTPUT normal|rotate90|rotate180|rotate270
+    screen-mode bigpicture
+    screen-mode showdesktop
     screen-mode status
     screen-mode --dry-run <command>
 
@@ -31,7 +37,7 @@ Linux only (tested on Pop!_OS with COSMIC). Requires Python 3, GTK 4 with PyGObj
 
     sudo apt install python3-gi gir1.2-gtk-4.0
 
-Note: Super+O and Super+I are COSMIC tiling shortcuts by default; a custom binding replaces them. The "PC screen" display is set in `~/.config/screen-mode/config.json` (`{"primary": "DP-3"}`).
+Note: Super+O, Super+I and Super+G are COSMIC window shortcuts by default; a custom binding replaces them. The "PC screen" display is set in `~/.config/screen-mode/config.json` (`{"primary": "DP-3"}`).
 
 ## License
 
