@@ -1,0 +1,400 @@
+#!/usr/bin/env python3
+"""screen-mode: a Win+P style display mode switcher for COSMIC (Wayland).
+
+  screen-mode                 open the picker window (bind this to Super+P)
+  screen-mode pc|duplicate|extend|second   switch directly
+  screen-mode orient          pick a monitor, then its orientation (bind to Alt+O)
+  screen-mode rotate OUTPUT normal|rotate90|rotate180|rotate270|flipped...
+  screen-mode status          show current mode
+  screen-mode --dry-run ...   print the cosmic-randr commands, change nothing
+
+Uses cosmic-randr. "PC screen" = your primary output (see ~/.config/screen-mode/config.json).
+"""
+import fcntl, json, os, re, subprocess, sys
+
+CFG_DIR = os.path.expanduser("~/.config/screen-mode")
+CFG = os.path.join(CFG_DIR, "config.json")
+LAYOUT = os.path.join(CFG_DIR, "extend-layout.json")
+DRY = False
+
+MODES = [
+    ("pc", "PC screen only", "Use only your main display"),
+    ("duplicate", "Duplicate", "Show the same picture on all displays"),
+    ("extend", "Extend", "Use all displays as one big desktop"),
+    ("second", "Second screen only", "Use only the other display(s)"),
+]
+
+
+def randr(*args, check=True):
+    cmd = ["cosmic-randr", *map(str, args)]
+    if DRY and args[0] != "list":
+        print(" ".join(cmd))
+        return ""
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if check and r.returncode:
+        raise RuntimeError(f"{' '.join(cmd)} failed: {r.stderr.strip() or r.stdout.strip()}")
+    return r.stdout
+
+
+def get_outputs():
+    """Parse `cosmic-randr list --kdl` into a list of dicts (ordered by name)."""
+    out, cur, in_modes = [], None, False
+    for line in randr("list", "--kdl").splitlines():
+        s = line.strip()
+        m = re.match(r'output "([^"]+)" enabled=#(true|false)', s)
+        if m:
+            cur = dict(name=m[1], enabled=m[2] == "true", x=0, y=0, scale=1.0,
+                       transform="normal", w=0, h=0, hz=60.0, model="", mirror=None)
+            out.append(cur); in_modes = False; continue
+        if cur is None:
+            continue
+        if s.startswith("modes"):
+            in_modes = True
+        elif in_modes and s.startswith("mode "):
+            p = s.split()
+            if "current=#true" in s:
+                cur["w"], cur["h"], cur["hz"] = int(p[1]), int(p[2]), int(p[3]) / 1000
+            if "preferred=#true" in s and not cur["w"]:
+                cur["pw"], cur["ph"], cur["phz"] = int(p[1]), int(p[2]), int(p[3]) / 1000
+        elif s == "}":
+            in_modes = False
+        else:
+            m = re.match(r'position (-?\d+) (-?\d+)', s)
+            if m: cur["x"], cur["y"] = int(m[1]), int(m[2])
+            m = re.match(r'scale ([\d.]+)', s)
+            if m: cur["scale"] = float(m[1])
+            m = re.match(r'mirroring "([^"]+)"', s)
+            if m: cur["mirror"] = m[1]
+            m = re.match(r'transform "(\w+)"', s)
+            if m: cur["transform"] = m[1]
+            m = re.match(r'description .*model="([^"]*)"', s)
+            if m: cur["model"] = m[1]
+    for o in out:  # disabled outputs have no current mode: fall back to preferred
+        if not o["w"] and "pw" in o:
+            o["w"], o["h"], o["hz"] = o["pw"], o["ph"], o["phz"]
+    return sorted(out, key=lambda o: o["name"])
+
+
+def load_cfg():
+    try:
+        with open(CFG) as f: return json.load(f)
+    except Exception:
+        return {}
+
+
+def primary_of(outs):
+    names = [o["name"] for o in outs]
+    p = load_cfg().get("primary")
+    if p in names: return p
+    # default: the output at the left-most position
+    enabled = [o for o in outs if o["enabled"]] or outs
+    return min(enabled, key=lambda o: (o["x"], o["y"]))["name"]
+
+
+def current_mode(outs=None):
+    outs = outs or get_outputs()
+    en = [o for o in outs if o["enabled"]]
+    if len(en) == 0: return None
+    if len(en) == 1:
+        return "pc" if en[0]["name"] == primary_of(outs) or len(outs) == 1 else "second"
+    if any(o["mirror"] for o in en): return "duplicate"
+    return "extend"
+
+
+def snap(o):
+    return {k: o[k] for k in ("name", "x", "y", "scale", "transform", "w", "h", "hz")}
+
+
+def apply_mode_args(o, x=None, y=None):
+    return ["mode", o["name"], o["w"], o["h"], "--refresh", f'{o["hz"]:.3f}',
+            "--scale", o["scale"], "--transform", o["transform"],
+            "--pos-x", o["x"] if x is None else x, "--pos-y", o["y"] if y is None else y]
+
+
+def switch(mode):
+    outs = get_outputs()
+    if not outs: raise RuntimeError("no displays found")
+    names = [o["name"] for o in outs]
+    cur = current_mode(outs)
+    if cur == mode: return f"Already in '{mode}' mode"
+    if len(outs) < 2 and mode != "pc":
+        raise RuntimeError("only one display connected")
+    prim = primary_of(outs)
+    if not load_cfg().get("primary") and not DRY:  # pin it so it survives disabling displays
+        os.makedirs(CFG_DIR, exist_ok=True)
+        with open(CFG, "w") as f: json.dump({"primary": prim}, f, indent=2)
+    others = [n for n in names if n != prim]
+    by = {o["name"]: o for o in outs}
+
+    # remember the extended layout so we can restore it later
+    if cur == "extend" and not DRY:
+        os.makedirs(CFG_DIR, exist_ok=True)
+        with open(LAYOUT, "w") as f: json.dump([snap(o) for o in outs if o["enabled"]], f)
+
+    def ensure_on(n):
+        if not by[n]["enabled"]: randr("enable", n)
+
+    if mode == "pc":
+        ensure_on(prim)
+        for n in others: randr("disable", n)
+    elif mode == "second":
+        for n in others: ensure_on(n)
+        randr("disable", prim)
+    elif mode == "duplicate":
+        for n in names: ensure_on(n)
+        for n in others: randr("mirror", n, prim)
+    elif mode == "extend":
+        for n in names: ensure_on(n)
+        try:
+            with open(LAYOUT) as f: saved = {s["name"]: s for s in json.load(f)}
+        except Exception:
+            saved = {}
+        if set(saved) == set(names):  # restore remembered layout
+            for n in names: randr(*apply_mode_args({**by[n], **saved[n]}))
+        else:  # side-by-side, primary on the left, using logical (scaled) widths
+            x = 0
+            for n in [prim] + others:
+                o = by[n]
+                randr(*apply_mode_args(o, x=x, y=0))
+                x += round(o["w"] / o["scale"])
+    return f"Switched to '{mode}'"
+
+
+def status():
+    outs = get_outputs()
+    print("mode:", current_mode(outs), "| primary:", primary_of(outs))
+    for o in outs:
+        print(f'  {o["name"]:10} {o["model"]:14} {"on " if o["enabled"] else "off"} '
+              f'{o["w"]}x{o["h"]}@{o["hz"]:.0f} scale={o["scale"]} pos={o["x"]},{o["y"]}')
+
+
+
+ORIENTS = [
+    ("normal", "Landscape", "Default orientation"),
+    ("rotate90", "Portrait", "Rotated 90° clockwise"),
+    ("rotate180", "Landscape (flipped)", "Rotated 180°"),
+    ("rotate270", "Portrait (flipped)", "Rotated 270°"),
+]
+ORIENT_NAME = {k: t for k, t, _ in ORIENTS}
+
+
+def rotate(name, transform):
+    outs = {o["name"]: o for o in get_outputs()}
+    o = outs.get(name)
+    if not o: raise RuntimeError(f"unknown output {name}")
+    if not o["enabled"]: raise RuntimeError(f"{name} is off - enable it first (Extend mode)")
+    if o["mirror"]: raise RuntimeError(f"{name} is mirrored - switch to Extend first")
+    randr(*apply_mode_args({**o, "transform": transform}))
+    return f"{name}: {ORIENT_NAME.get(transform, transform)}"
+
+
+CSS = """
+  window { border-radius: 14px; }
+  .row { padding: 12px 16px; border-radius: 10px; }
+  .row.sel { background: alpha(@accent_bg_color, .35); }
+  .row .t { font-weight: bold; font-size: 14pt; }
+  .row .d { opacity: .65; }
+  .head { font-size: 18pt; font-weight: 800; padding: 10px 16px 6px; }
+  .hint { opacity: .55; padding: 6px 16px 12px; font-size: 9pt; }"""
+
+
+def ui(start="mode"):
+    """One window: screen modes (top row) + every monitor's orientations. Click applies."""
+    import gi, signal
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import Gtk, Gdk, GLib
+
+    if not get_outputs(): raise RuntimeError("no displays found")
+    MODE_LABEL = {"pc": "PC screen\nonly", "duplicate": "Duplicate", "extend": "Extend",
+                  "second": "Second\nscreen only"}
+    MODE_ICON = {"pc": "🖵", "duplicate": "⧉", "extend": "▭▭", "second": "🖵"}
+    ICON = {"normal": "▭", "rotate90": "▯", "rotate180": "▭", "rotate270": "▯"}
+    SHORT = {"normal": "Landscape", "rotate90": "Portrait", "rotate180": "Landscape\nflipped",
+             "rotate270": "Portrait\nflipped"}
+    ncols = 4
+
+    class App(Gtk.Application):
+        def __init__(self):
+            super().__init__(application_id="local.screen-mode")
+            self.sel = [0, 0]; self.cycled = False; self.busy_until = 0; self.msg = ""
+
+        def do_activate(self):
+            if getattr(self, "win", None): self.win.present(); return
+            self.win = w = Gtk.ApplicationWindow(application=self, title="Display")
+            w.set_resizable(False); w.set_decorated(False)
+            css = Gtk.CssProvider()
+            css.load_from_string(CSS + """
+              .cell { padding: 10px 8px; border-radius: 10px; min-width: 104px;
+                      background: alpha(currentColor, .07); }
+              .cell:hover { background: alpha(@accent_bg_color, .25); }
+              .cell.cur { background: alpha(@accent_bg_color, .55); }
+              .cell.sel { outline: 2px solid @accent_bg_color; }
+              .cell.off { opacity: .35; }
+              .icon { font-size: 20pt; }
+              .mon { font-weight: bold; font-size: 12pt; }
+              .sec { font-weight: 800; opacity: .7; padding: 8px 16px 0; }
+              .monrow { padding: 4px 16px; }""")
+            Gtk.StyleContext.add_provider_for_display(
+                Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+            self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            w.set_child(self.box)
+            kc = Gtk.EventControllerKey()
+            kc.connect("key-pressed", self.on_key); kc.connect("key-released", self.on_release)
+            w.add_controller(kc)
+            w.connect("notify::is-active", self._on_active)
+            # a 2nd Win+P / Win+O while open sends us a signal instead of opening another window
+            GLib.unix_signal_add(GLib.PRIORITY_HIGH, signal.SIGUSR1, self.sig_mode)
+            GLib.unix_signal_add(GLib.PRIORITY_HIGH, signal.SIGUSR2, self.sig_orient)
+            self.build(initial=True); w.present()
+
+        # ---- focus handling
+        def _on_active(self, *_):
+            if self.win.is_active(): self._was_active = True
+            elif getattr(self, "_was_active", False):
+                GLib.timeout_add(250, self._close_if_inactive)
+
+        def _close_if_inactive(self):
+            busy = GLib.get_monotonic_time() < self.busy_until  # screens are reconfiguring
+            if not self.win.is_active() and not busy: self.quit()
+            return False
+
+        # ---- build
+        def orient_col(self, r):
+            o = self.outs[r - 1]; keys = [k for k, _t, _d in ORIENTS]
+            return keys.index(o["transform"]) if o["transform"] in keys else 0
+
+        def build(self, initial=False):
+            self.outs = get_outputs(); self.mode = current_mode(self.outs)
+            while (c := self.box.get_first_child()): self.box.remove(c)
+            h = Gtk.Label(label="Display", xalign=0); h.add_css_class("head"); self.box.append(h)
+            self.cells = []
+            sec = Gtk.Label(label="SCREEN MODE   (Win+P)", xalign=0); sec.add_css_class("sec"); self.box.append(sec)
+            row = Gtk.Box(spacing=6, homogeneous=True); row.add_css_class("monrow")
+            line = []
+            for c, (key, _t, _d) in enumerate(MODES):
+                line.append(self.cell(row, MODE_ICON[key], MODE_LABEL[key], key == self.mode, True, 0, c))
+            self.box.append(row); self.cells.append(line)
+            sec = Gtk.Label(label="ORIENTATION   (Win+O)", xalign=0); sec.add_css_class("sec"); self.box.append(sec)
+            for r, o in enumerate(self.outs, start=1):
+                usable = o["enabled"] and not o["mirror"]
+                mb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4); mb.add_css_class("monrow")
+                state = "" if usable else ("   (off)" if not o["enabled"] else "   (mirrored)")
+                t = Gtk.Label(label=f'{o["name"]}   {o["model"]}{state}', xalign=0); t.add_css_class("mon")
+                mb.append(t)
+                hb = Gtk.Box(spacing=6, homogeneous=True); line = []
+                for c, (key, _t, _d) in enumerate(ORIENTS):
+                    line.append(self.cell(hb, ICON[key], SHORT[key], usable and o["transform"] == key, usable, r, c))
+                mb.append(hb); self.box.append(mb); self.cells.append(line)
+            hint = Gtk.Label(label="Click to apply   ←↑↓→ / Tab move   Enter apply   Win+P cycles mode   Esc close", xalign=0)
+            hint.add_css_class("hint"); self.box.append(hint)
+            self.status = Gtk.Label(label=self.msg, xalign=0); self.status.add_css_class("hint")
+            self.box.append(self.status)
+            if initial:
+                if start == "orient" and self.outs:
+                    r = next((i for i, o in enumerate(self.outs, 1) if o["enabled"] and not o["mirror"]), 1)
+                    self.sel = [r, self.orient_col(r)]
+                else:
+                    self.sel = [0, [m[0] for m in MODES].index(self.mode) if self.mode else 0]
+            self.refresh()
+
+        def cell(self, parent, icon, text, current, usable, r, c):
+            cell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2); cell.add_css_class("cell")
+            ic = Gtk.Label(label=icon); ic.add_css_class("icon")
+            tx = Gtk.Label(label=text, justify=Gtk.Justification.CENTER)
+            cell.append(ic); cell.append(tx)
+            if current: cell.add_css_class("cur")
+            if not usable: cell.add_css_class("off")
+            g = Gtk.GestureClick(); g.connect("released", lambda *_a: self.apply(r, c))
+            cell.add_controller(g); parent.append(cell)
+            return cell
+
+        def refresh(self):
+            for r, line in enumerate(self.cells):
+                for c, cell in enumerate(line):
+                    (cell.add_css_class if [r, c] == self.sel else cell.remove_css_class)("sel")
+
+        # ---- input
+        def on_key(self, _c, keyval, _kc, _s):
+            k = Gdk.keyval_name(keyval); nr = len(self.cells)
+            if k == "Escape": self.quit()
+            elif k == "Down": self.sel[0] = (self.sel[0] + 1) % nr
+            elif k == "Up": self.sel[0] = (self.sel[0] - 1) % nr
+            elif k in ("Right", "Tab"): self.sel[1] = (self.sel[1] + 1) % ncols
+            elif k in ("Left", "ISO_Left_Tab"): self.sel[1] = (self.sel[1] - 1) % ncols
+            elif k in ("Return", "KP_Enter", "space"): self.apply(*self.sel); return True
+            elif k and k in "1234": self.apply(0, int(k) - 1); return True
+            self.cycled = False; self.refresh(); return True
+
+        def on_release(self, _c, keyval, _kc, _s):
+            # like Windows: after cycling with Win+P, releasing Win applies the highlighted mode
+            if Gdk.keyval_name(keyval) in ("Super_L", "Super_R") and self.cycled and self.sel[0] == 0:
+                self.cycled = False; self.apply(0, self.sel[1])
+
+        def sig_mode(self):  # Win+P pressed again
+            if self.sel[0] != 0: self.sel = [0, [m[0] for m in MODES].index(self.mode) if self.mode else 0]
+            self.sel[1] = (self.sel[1] + 1) % len(MODES); self.cycled = True
+            self.refresh(); self.win.present(); return True
+
+        def sig_orient(self):  # Win+O pressed again: next monitor
+            nr = len(self.cells)
+            r = self.sel[0] % nr + 1 if self.sel[0] >= 1 else 1
+            self.sel = [r if r < nr else 1, 0]
+            self.sel[1] = self.orient_col(self.sel[0]); self.cycled = False
+            self.refresh(); self.win.present(); return True
+
+        def apply(self, r, c):
+            self.sel = [r, c]
+            try:
+                self.msg = switch(MODES[c][0]) if r == 0 else rotate(self.outs[r - 1]["name"], ORIENTS[c][0])
+            except Exception as e:
+                self.msg = f"Error: {e}"
+            self.status.set_label(self.msg); self.refresh()
+            self.busy_until = GLib.get_monotonic_time() + 3_000_000
+            GLib.timeout_add(1200, self._rebuild)  # let the compositor settle, then re-read state
+
+        def _rebuild(self):
+            self.build(); return False
+
+    App().run([])
+
+
+_LOCK = None
+
+
+def single_instance(start):
+    """Only one window ever. A second launch pokes the open one instead:
+    Win+P again -> cycle screen mode, Win+O again -> next monitor."""
+    import signal
+    global _LOCK
+    path = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "screen-mode.lock")
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)  # no truncate: holder's pid must survive
+    _LOCK = os.fdopen(fd, "r+")
+    try:
+        fcntl.flock(_LOCK, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        try:
+            pid = int(open(path).read().strip())
+            os.kill(pid, signal.SIGUSR1 if start == "mode" else signal.SIGUSR2)
+        except Exception:
+            pass
+        sys.exit(0)
+    _LOCK.seek(0); _LOCK.truncate(); _LOCK.write(str(os.getpid())); _LOCK.flush()
+
+
+def main():
+    global DRY
+    args = [a for a in sys.argv[1:]]
+    if "--dry-run" in args: DRY = True; args.remove("--dry-run")
+    try:
+        if not args: single_instance("mode"); ui("mode")
+        elif args[0] == "status": status()
+        elif args[0] == "orient": single_instance("orient"); ui("orient")
+        elif args[0] == "rotate" and len(args) == 3: print(rotate(args[1], args[2]))
+        elif args[0] in [m[0] for m in MODES]: print(switch(args[0]))
+        else: print(__doc__); sys.exit(2)
+    except RuntimeError as e:
+        print("error:", e, file=sys.stderr); sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
