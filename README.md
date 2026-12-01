@@ -1,8 +1,8 @@
-# screen-mode
+# cosmic-hotkeys
 
-![screen-mode banner](assets/banner.png)
+![cosmic-hotkeys banner](assets/banner.png)
 
-A Win+P style display mode switcher for **Linux**: duplicate, extend, or use a single screen, plus orientation and workspaces. Built for the COSMIC desktop (Pop!_OS) on Wayland, using `cosmic-randr`.
+Windows-style hotkeys for **Linux**: a Win+P display mode switcher, orientation and workspace switching, Steam Big Picture (Win+G) and show desktop (Win+D). Built for the COSMIC desktop (Pop!_OS) on Wayland, using `cosmic-randr`.
 
 - **Win+P** opens one window with screen modes (Only <primary monitor>, Duplicate, Extend, Only <other monitors>), per-monitor orientation buttons, and per-monitor workspace buttons.
 - **Win+O** opens the same window starting on orientations.
@@ -10,6 +10,8 @@ A Win+P style display mode switcher for **Linux**: duplicate, extend, or use a s
 - **Win+D** minimizes every window; press again to restore the ones it minimized (like Windows' Show desktop).
 - **Win+I** opens COSMIC Settings (set in the COSMIC shortcut config, not by this tool).
 - Pressing either shortcut again while it is open cycles inside the window; only one window ever exists.
+
+The command is still called `screen-mode`.
 
 ## Install
 
