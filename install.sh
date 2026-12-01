@@ -22,6 +22,6 @@ Exec=$HOME/.local/bin/screen-mode orient
 Icon=object-rotate-right
 Categories=Utility;Settings;
 D
-echo "Installed. Now bind Super+P: COSMIC Settings > Keyboard > Keyboard Shortcuts > Custom > Add"
+echo "Installed. Now bind shortcuts: COSMIC Settings > Keyboard > Keyboard Shortcuts > Custom > Add"
 echo "  Name: Screen Mode   Command: $HOME/.local/bin/screen-mode   Shortcut: Super+P"
-echo "  Name: Screen Orientation   Command: $HOME/.local/bin/screen-mode orient   Shortcut: Alt+O"
+echo "  Name: Screen Orientation   Command: $HOME/.local/bin/screen-mode orient   Shortcut: Super+O"

@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """screen-mode: a Win+P style display mode switcher for Linux (COSMIC desktop, Wayland).
 
-  screen-mode                 open the picker window (bind this to Super+P)
-  screen-mode pc|duplicate|extend|second   switch directly
-  screen-mode orient          pick a monitor, then its orientation (bind to Alt+O)
-  screen-mode rotate OUTPUT normal|rotate90|rotate180|rotate270|flipped...
+  screen-mode                 open the window (bind to Super+P): modes, orientation, workspaces
+  screen-mode orient          same window, starting on orientation (bind to Super+O)
+                              pressing either shortcut again while it is open cycles inside it
+  screen-mode pc|duplicate|extend|second   switch mode directly
+  screen-mode rotate OUTPUT normal|rotate90|rotate180|rotate270
   screen-mode status          show current mode
   screen-mode --dry-run ...   print the cosmic-randr commands, change nothing
 
-Uses cosmic-randr. "PC screen" = your primary output (see ~/.config/screen-mode/config.json).
+Uses cosmic-randr. "pc" = your primary output, "second" = all others (see ~/.config/screen-mode/config.json).
 """
 import fcntl, json, os, re, subprocess, sys
 
-# The window hung with its main thread stuck on a lock, which points at GPU rendering.
-# Software (cairo) rendering is plenty for a small popup and avoids that path.
+# Software (cairo) rendering is plenty for a small popup and avoids GPU-driver quirks.
 os.environ.setdefault("GSK_RENDERER", "cairo")
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))

@@ -27,4 +27,12 @@ Then bind the shortcuts in COSMIC Settings > Keyboard > Shortcuts > Custom:
 
 Workspaces are read and switched through the ext-workspace-v1 Wayland protocol (`wl_workspaces.py`, no extra dependencies).
 
-Linux only (tested on Pop!_OS with COSMIC). Requires Python 3, GTK 4 (PyGObject) and `cosmic-randr`. The "PC screen" display is set in `~/.config/screen-mode/config.json` (`{"primary": "DP-3"}`).
+Linux only (tested on Pop!_OS with COSMIC). Requires Python 3, GTK 4 with PyGObject and `cosmic-randr` (ships with COSMIC). On Pop!_OS / Ubuntu:
+
+    sudo apt install python3-gi gir1.2-gtk-4.0
+
+Note: Super+O and Super+I are COSMIC tiling shortcuts by default; a custom binding replaces them. The "PC screen" display is set in `~/.config/screen-mode/config.json` (`{"primary": "DP-3"}`).
+
+## License
+
+MIT, see `LICENSE`.
