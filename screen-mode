@@ -12,6 +12,12 @@ Uses cosmic-randr. "PC screen" = your primary output (see ~/.config/screen-mode/
 """
 import fcntl, json, os, re, subprocess, sys
 
+# The window hung with its main thread stuck on a lock, which points at GPU rendering.
+# Software (cairo) rendering is plenty for a small popup and avoids that path.
+os.environ.setdefault("GSK_RENDERER", "cairo")
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+
 CFG_DIR = os.path.expanduser("~/.config/screen-mode")
 CFG = os.path.join(CFG_DIR, "config.json")
 LAYOUT = os.path.join(CFG_DIR, "extend-layout.json")
@@ -213,6 +219,13 @@ def ui(start="mode"):
              "rotate270": "Portrait\nflipped"}
     ncols = 4
 
+    def get_workspaces():
+        try:
+            import wl_workspaces
+            return wl_workspaces.list_workspaces()
+        except Exception:
+            return []  # compositor without workspace support: just hide the section
+
     class App(Gtk.Application):
         def __init__(self):
             super().__init__(application_id="local.screen-mode")
@@ -240,12 +253,22 @@ def ui(start="mode"):
             w.set_child(self.box)
             kc = Gtk.EventControllerKey()
             kc.connect("key-pressed", self.on_key); kc.connect("key-released", self.on_release)
+            kc.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
             w.add_controller(kc)
             w.connect("notify::is-active", self._on_active)
+            self.touch()
+            GLib.timeout_add_seconds(5, self._idle_check)
             # a 2nd Win+P / Win+O while open sends us a signal instead of opening another window
             GLib.unix_signal_add(GLib.PRIORITY_HIGH, signal.SIGUSR1, self.sig_mode)
             GLib.unix_signal_add(GLib.PRIORITY_HIGH, signal.SIGUSR2, self.sig_orient)
             self.build(initial=True); w.present()
+
+        # ---- never stay stuck: close after 60 s without any interaction
+        def touch(self): self.last = GLib.get_monotonic_time()
+
+        def _idle_check(self):
+            if GLib.get_monotonic_time() - self.last > 60_000_000: self.quit(); return False
+            return True
 
         # ---- focus handling
         def _on_active(self, *_):
@@ -265,14 +288,19 @@ def ui(start="mode"):
 
         def build(self, initial=False):
             self.outs = get_outputs(); self.mode = current_mode(self.outs)
+            self.groups = get_workspaces()
             while (c := self.box.get_first_child()): self.box.remove(c)
             h = Gtk.Label(label="Display", xalign=0); h.add_css_class("head"); self.box.append(h)
             self.cells = []
             sec = Gtk.Label(label="SCREEN MODE   (Win+P)", xalign=0); sec.add_css_class("sec"); self.box.append(sec)
             row = Gtk.Box(spacing=6, homogeneous=True); row.add_css_class("monrow")
             line = []
+            prim = primary_of(self.outs)
+            labels = dict(MODE_LABEL)  # name the actual monitors instead of "PC"/"second"
+            labels["pc"] = f"Only\n{prim}"
+            labels["second"] = "Only\n" + "\n".join(o["name"] for o in self.outs if o["name"] != prim)
             for c, (key, _t, _d) in enumerate(MODES):
-                line.append(self.cell(row, MODE_ICON[key], MODE_LABEL[key], key == self.mode, True, 0, c))
+                line.append(self.cell(row, MODE_ICON[key], labels[key], key == self.mode, True, 0, c))
             self.box.append(row); self.cells.append(line)
             sec = Gtk.Label(label="ORIENTATION   (Win+O)", xalign=0); sec.add_css_class("sec"); self.box.append(sec)
             for r, o in enumerate(self.outs, start=1):
@@ -285,8 +313,24 @@ def ui(start="mode"):
                 for c, (key, _t, _d) in enumerate(ORIENTS):
                     line.append(self.cell(hb, ICON[key], SHORT[key], usable and o["transform"] == key, usable, r, c))
                 mb.append(hb); self.box.append(mb); self.cells.append(line)
-            hint = Gtk.Label(label="Click to apply   ←↑↓→ / Tab move   Enter apply   Win+P cycles mode   Esc close", xalign=0)
-            hint.add_css_class("hint"); self.box.append(hint)
+            if self.groups:
+                sec = Gtk.Label(label="WORKSPACES", xalign=0); sec.add_css_class("sec"); self.box.append(sec)
+                base = len(self.outs) + 1
+                for gi_, g in enumerate(self.groups):
+                    r = base + gi_
+                    mb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4); mb.add_css_class("monrow")
+                    t = Gtk.Label(label=g["output"], xalign=0); t.add_css_class("mon"); mb.append(t)
+                    hb = Gtk.Box(spacing=6, homogeneous=True); line = []
+                    for c, w_ in enumerate(g["workspaces"]):
+                        line.append(self.cell(hb, "▣", f'Workspace\n{w_["name"]}', w_["active"], True, r, c))
+                    mb.append(hb); self.box.append(mb); self.cells.append(line)
+            sc = Gtk.Label(xalign=0, use_markup=True, label=(
+                "<b>Shortcuts</b>\n"
+                "Win+P   open this / cycle screen mode (release Win to apply)\n"
+                "Win+O   open this on orientation / next monitor\n"
+                "Win+I   open COSMIC Settings\n"
+                "Click or Enter apply   ←↑↓→ / Tab move   1-4 pick mode   Esc close"))
+            sc.add_css_class("hint"); self.box.append(sc)
             self.status = Gtk.Label(label=self.msg, xalign=0); self.status.add_css_class("hint")
             self.box.append(self.status)
             if initial:
@@ -315,14 +359,16 @@ def ui(start="mode"):
 
         # ---- input
         def on_key(self, _c, keyval, _kc, _s):
-            k = Gdk.keyval_name(keyval); nr = len(self.cells)
+            self.touch(); k = Gdk.keyval_name(keyval); nr = len(self.cells)
+            rowlen = lambda: max(1, len(self.cells[self.sel[0]]))
             if k == "Escape": self.quit()
             elif k == "Down": self.sel[0] = (self.sel[0] + 1) % nr
             elif k == "Up": self.sel[0] = (self.sel[0] - 1) % nr
-            elif k in ("Right", "Tab"): self.sel[1] = (self.sel[1] + 1) % ncols
-            elif k in ("Left", "ISO_Left_Tab"): self.sel[1] = (self.sel[1] - 1) % ncols
-            elif k in ("Return", "KP_Enter", "space"): self.apply(*self.sel); return True
-            elif k and k in "1234": self.apply(0, int(k) - 1); return True
+            elif k in ("Right", "Tab"): self.sel[1] = (self.sel[1] + 1) % rowlen()
+            elif k in ("Left", "ISO_Left_Tab"): self.sel[1] = (self.sel[1] - 1) % rowlen()
+            self.sel[1] = min(self.sel[1], rowlen() - 1)  # rows have different lengths
+            if k in ("Return", "KP_Enter", "space"): self.apply(*self.sel); return True
+            if k and k in "1234": self.apply(0, int(k) - 1); return True
             self.cycled = False; self.refresh(); return True
 
         def on_release(self, _c, keyval, _kc, _s):
@@ -331,21 +377,29 @@ def ui(start="mode"):
                 self.cycled = False; self.apply(0, self.sel[1])
 
         def sig_mode(self):  # Win+P pressed again
+            self.touch()
             if self.sel[0] != 0: self.sel = [0, [m[0] for m in MODES].index(self.mode) if self.mode else 0]
             self.sel[1] = (self.sel[1] + 1) % len(MODES); self.cycled = True
             self.refresh(); self.win.present(); return True
 
         def sig_orient(self):  # Win+O pressed again: next monitor
-            nr = len(self.cells)
-            r = self.sel[0] % nr + 1 if self.sel[0] >= 1 else 1
-            self.sel = [r if r < nr else 1, 0]
+            self.touch()
+            nm = len(self.outs)  # monitor rows are 1..nm
+            r = self.sel[0] + 1 if 1 <= self.sel[0] < nm else 1
+            self.sel = [r, 0]
             self.sel[1] = self.orient_col(self.sel[0]); self.cycled = False
             self.refresh(); self.win.present(); return True
 
         def apply(self, r, c):
-            self.sel = [r, c]
+            self.touch(); self.sel = [r, c]
             try:
-                self.msg = switch(MODES[c][0]) if r == 0 else rotate(self.outs[r - 1]["name"], ORIENTS[c][0])
+                nm = len(self.outs)
+                if r == 0: self.msg = switch(MODES[c][0])
+                elif r <= nm: self.msg = rotate(self.outs[r - 1]["name"], ORIENTS[c][0])
+                else:
+                    import wl_workspaces
+                    g = self.groups[r - nm - 1]
+                    self.msg = wl_workspaces.activate(g["output"], g["workspaces"][c]["name"])
             except Exception as e:
                 self.msg = f"Error: {e}"
             self.status.set_label(self.msg); self.refresh()
