@@ -1,6 +1,6 @@
 # screen-mode
 
-A Win+P style display switcher for COSMIC (Wayland), built on `cosmic-randr`.
+A Win+P style display mode switcher for **Linux**: duplicate, extend, or use a single screen, plus orientation and workspaces. Built for the COSMIC desktop (Pop!_OS) on Wayland, using `cosmic-randr`.
 
 - **Win+P** opens one window with screen modes (Only <primary monitor>, Duplicate, Extend, Only <other monitors>), per-monitor orientation buttons, and per-monitor workspace buttons.
 - **Win+O** opens the same window starting on orientations.
@@ -25,4 +25,4 @@ Then bind the shortcuts in COSMIC Settings > Keyboard > Shortcuts > Custom:
 
 Workspaces are read and switched through the ext-workspace-v1 Wayland protocol (`wl_workspaces.py`, no extra dependencies).
 
-Requires Python 3, GTK 4 (PyGObject) and `cosmic-randr`. The "PC screen" display is set in `~/.config/screen-mode/config.json` (`{"primary": "DP-3"}`).
+Linux only (tested on Pop!_OS with COSMIC). Requires Python 3, GTK 4 (PyGObject) and `cosmic-randr`. The "PC screen" display is set in `~/.config/screen-mode/config.json` (`{"primary": "DP-3"}`).

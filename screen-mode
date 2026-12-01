@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""screen-mode: a Win+P style display mode switcher for COSMIC (Wayland).
+"""screen-mode: a Win+P style display mode switcher for Linux (COSMIC desktop, Wayland).
 
   screen-mode                 open the picker window (bind this to Super+P)
   screen-mode pc|duplicate|extend|second   switch directly
