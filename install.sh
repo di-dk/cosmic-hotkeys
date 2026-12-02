@@ -27,3 +27,4 @@ echo "  Name: Screen Mode   Command: $HOME/.local/bin/screen-mode   Shortcut: Su
 echo "  Name: Screen Orientation   Command: $HOME/.local/bin/screen-mode orient   Shortcut: Super+O"
 echo "  Name: Steam Big Picture   Command: $HOME/.local/bin/screen-mode bigpicture   Shortcut: Super+G"
 echo "  Name: Show Desktop   Command: $HOME/.local/bin/screen-mode showdesktop   Shortcut: Super+D"
+echo "  Name: Task Manager   Command: /usr/bin/cosmic-monitor   Shortcut: Ctrl+Shift+Esc"
