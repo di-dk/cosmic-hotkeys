@@ -375,6 +375,8 @@ def ui(start="mode"):
                 "Win+G   Steam Big Picture on / off\n"
                 "Win+D   minimize all windows / restore them\n"
                 "Ctrl+Shift+Esc   open COSMIC Monitor\n"
+                "Win+E   open COSMIC Files\n"
+                "Win+Shift+S   open COSMIC Screenshot\n"
                 "Click or Enter apply   ←↑↓→ / Tab move   1-4 pick mode   Esc close"))
             sc.add_css_class("hint"); self.box.append(sc)
             self.status = Gtk.Label(label=self.msg, xalign=0); self.status.add_css_class("hint")

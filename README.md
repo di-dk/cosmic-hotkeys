@@ -9,6 +9,7 @@ Windows-style hotkeys for **Linux**: a Win+P display mode switcher, orientation 
 - **Win+G** toggles Steam Big Picture (starts Steam in Big Picture mode, press again to leave it). Also available as a button in the window.
 - **Win+D** minimizes every window; press again to restore the ones it minimized (like Windows' Show desktop).
 - **Ctrl+Shift+Esc** opens COSMIC Monitor (task manager), like Windows. Set in the COSMIC shortcut config, not by this tool.
+- **Win+E** opens COSMIC Files and **Win+Shift+S** opens COSMIC Screenshot. Set in the COSMIC shortcut config, not by this tool.
 - **Win+I** opens COSMIC Settings (set in the COSMIC shortcut config, not by this tool).
 - Pressing either shortcut again while it is open cycles inside the window; only one window ever exists.
 
@@ -25,6 +26,8 @@ Then bind the shortcuts in COSMIC Settings > Keyboard > Shortcuts > Custom:
 - Super+G -> `~/.local/bin/screen-mode bigpicture`
 - Super+D -> `~/.local/bin/screen-mode showdesktop`
 - Ctrl+Shift+Esc -> `/usr/bin/cosmic-monitor`
+- Super+E -> `/usr/bin/cosmic-files`
+- Super+Shift+S -> `/usr/bin/cosmic-screenshot`
 
 ## CLI
 
